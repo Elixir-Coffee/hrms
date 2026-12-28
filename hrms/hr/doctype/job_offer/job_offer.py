@@ -229,6 +229,36 @@ class JobOffer(Document):
 	def on_change(self):
 		update_job_applicant(self.status, self.job_applicant)
 
+	def on_cancel(self):
+		status = self.status
+		self.db_set("status", "Cancelled")
+		self.reset_job_applicant_status(status)
+
+	def reset_job_applicant_status(self, status):
+		if not self.job_applicant or status not in ("Accepted", "Rejected"):
+			return
+		if frappe.db.get_value("Job Applicant", self.job_applicant, "status") != status:
+			return
+
+		other_statuses = frappe.get_all(
+			"Job Offer",
+			filters={
+				"job_applicant": self.job_applicant,
+				"docstatus": 1,
+				"status": ("in", ["Accepted", "Rejected"]),
+				"name": ("!=", self.name),
+			},
+			pluck="status",
+		)
+		if "Accepted" in other_statuses:
+			new_status = "Accepted"
+		elif "Rejected" in other_statuses:
+			new_status = "Rejected"
+		else:
+			new_status = "Open"
+
+		frappe.set_value("Job Applicant", self.job_applicant, "status", new_status)
+
 	def get_job_offer(self, from_date, to_date):
 		"""Returns job offer created during a time period"""
 		return frappe.get_all(
@@ -238,6 +268,8 @@ class JobOffer(Document):
 				"designation": self.designation,
 				"company": self.company,
 				"docstatus": 1,
+				"status": ("not in", ["Rejected", "Cancelled"]),
+				"name": ("!=", self.name),
 			},
 			fields=["name"],
 		)
@@ -375,7 +407,7 @@ def get_components_left_out_of_offer() -> tuple[str, ...]:
 
 
 def compute_compensation(offer) -> dict:
-	from hrms.payroll.utils import CTC_SOLVER_TOLERANCE, get_periods_per_year
+	from hrms.payroll.utils import CTC_SOLVER_TOLERANCE, get_periods_per_year, resolve_base_for_ctc
 
 	empty = {
 		"base": flt(offer.base),
@@ -396,7 +428,7 @@ def compute_compensation(offer) -> dict:
 		if target_ctc <= 0:
 			return empty
 
-		base, total_ctc = _resolve_base_for_target(assignment, flt(offer.base), target_ctc)
+		base, total_ctc = resolve_base_for_ctc(assignment, flt(offer.base), target_ctc)
 		ctc_adjusted = abs(total_ctc - target_ctc) > CTC_SOLVER_TOLERANCE
 	else:
 		base = flt(offer.base)
@@ -419,18 +451,6 @@ def compute_compensation(offer) -> dict:
 		),
 		"ctc_adjusted": ctc_adjusted,
 	}
-
-
-def _resolve_base_for_target(assignment, base: float, target_ctc: float) -> tuple[float, float]:
-	from hrms.payroll.utils import CTC_SOLVER_TOLERANCE, solve_base_for_ctc
-
-	if base:
-		assignment.base = base
-		assignment.calculate_ctc_and_gross()
-		if abs(flt(assignment.ctc) - target_ctc) <= CTC_SOLVER_TOLERANCE:
-			return base, flt(assignment.ctc)
-
-	return solve_base_for_ctc(assignment, target_ctc)
 
 
 @frappe.whitelist()
