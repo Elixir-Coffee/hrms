@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from hrms.hr.utils import set_geolocation_from_coordinates
 
@@ -29,7 +29,7 @@ class ShiftLocation(Document):
 		self.set_geolocation()
 
 	def validate_coordinates(self):
-		if self.checkin_radius > 0 and not (self.latitude or self.longitude):
+		if cint(self.checkin_radius) > 0 and not (self.latitude or self.longitude):
 			frappe.throw(_("Latitude and Longitude are required to set a Checkin Radius."))
 
 		if not -90 <= flt(self.latitude) <= 90:
